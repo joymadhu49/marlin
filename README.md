@@ -35,13 +35,14 @@ Normal agent browsers break on extensions. Branded Chrome no longer loads unpack
 | Driving wallet UIs | Helper scripts run in an isolated world, so LavaMoat scuttling (MetaMask) does not break them |
 | Wallet requests in existing windows | Watches extension route changes (`/connect`, `/confirm-transaction`) and surfaces them as events and as the active tab |
 | Passwords | macOS Keychain. Agents can type a secret into a field but no tool returns its value, and text output is scrubbed |
+| Passkeys | Marlin is its own passkey device. A site's "create a passkey" step stores the passkey in Marlin, and later sign-ins complete without a prompt, so agents can use them. Passkeys are encrypted on disk with a key in the macOS Keychain |
 | Signing | Wallet Confirm/Sign/Send/Approve clicks pause for a human (sidebar card or approval tab plus a notification) with a screenshot. `marlin config signPolicy allow` turns this off |
 
 ## Pieces
 
 - **Chromium**: the latest open source snapshot (`marlin fetch-chromium`), rebranded as Marlin.app.
 - **Daemon** (`src/server.js`): launches Chromium with a pipe (for the Extensions CDP domain) and a loopback debugging port, then serves the tools.
-- **Tools** (`src/tools.js`): 27 tools shared by every front door: tabs, navigate, snapshot with element refs, screenshot (optionally annotated), click/type/press/scroll, upload_file, extensions, open_extension, wait_for_tab, secrets, fill_secret, unlock_extension, and more.
+- **Tools** (`src/tools.js`): 29 tools shared by every front door: tabs, navigate, snapshot with element refs, screenshot (optionally annotated), click/type/press/scroll, upload_file, extensions, open_extension, wait_for_tab, secrets, fill_secret, unlock_extension, passkeys, and more.
 - **MCP** (`marlin mcp`): stdio server. Listing tools never starts the browser; the first tool call does.
 - **CLI**: `marlin tool <name> '<json>'` for agents without MCP.
 - **HTTP**: `POST 127.0.0.1:47615/tools/<name>` with the bearer token from `state.json`.
@@ -92,7 +93,7 @@ Before tab reuse, the same workload left 8 tabs and 28 processes open, against 6
 1. Bump `version` in `package.json` and add a `## x.y.z` section to `CHANGELOG.md`.
 2. `bash scripts/release.sh`, or `bash scripts/release.sh --chromium` to pull the newest Chromium first.
 
-The script builds the app, Developer ID signs it with the hardened runtime, notarizes and staples it, wraps it in a DMG (also signed and notarized), signs the update with the Sparkle EdDSA key from the Keychain (account `marlin`), writes `appcast.xml` and publishes both to a GitHub release. Installed copies read `releases/latest/download/appcast.xml`. They check quietly whenever the human opens Marlin, or on `marlin update`.
+The script builds the app, Developer ID signs it with the hardened runtime, notarizes and staples it, wraps it in a DMG with a designed install window (`app/build-dmg.sh`; needs `python3`, and installs pinned, hash-checked `dmgbuild` into a temporary environment), signs and notarizes that too, signs the update with the Sparkle EdDSA key from the Keychain (account `marlin`), writes `appcast.xml` and publishes both to a GitHub release. Installed copies read `releases/latest/download/appcast.xml`. They check quietly whenever the human opens Marlin, or on `marlin update`.
 
 Dev builds: `bash app/build-app.sh --install` (ad hoc signed, no updater feed changes).
 
@@ -126,6 +127,7 @@ Previously verified by hand on macOS through the tools: MetaMask onboarding with
 ## Limits
 
 - Marlin is a macOS app: signed builds target macOS 13+ on Apple Silicon. Windows, Linux and Intel macOS packages are not provided. Windows packages ended with 0.3.1.
+- Passkeys: Marlin's own passkeys have no fingerprint or password prompt. Whoever can use this Marlin profile can use them, as with its cookies. Chromium here cannot reach passkeys in iCloud Keychain or Google Password Manager, and while Marlin's passkeys are on, security keys and phone passkeys are off (`marlin config passkeys system` reverses that, after a restart).
 - This is the official Chromium binary plus a control layer, not a source fork. Building Chromium from source needs roughly 100 GB free and several hours. Nothing so far has needed a patched browser.
 - Side panels and toolbar popups close when they lose focus. `open_extension` with `mode: "tab"` is steadier for long flows.
 - The approval guard matches button labels. It is a seatbelt, not a sandbox. Use dedicated agent wallets.

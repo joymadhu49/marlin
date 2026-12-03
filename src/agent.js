@@ -39,6 +39,7 @@ How to work:
 - Prefer refs over coordinates. Use screenshot when layout or visuals matter.
 - Wallets: use extensions to see what is installed, open_extension to open one, unlock_extension with a stored secret to unlock. Never ask the user to paste a password or seed phrase into chat; secrets are stored in Marlin and typed by fill_secret or unlock_extension.
 - When a dapp triggers a wallet request, call wait_for_tab with the wallet name, then snapshot it.
+- Passkeys: Marlin creates and keeps passkeys itself. On a "create a passkey" step just continue; later passkey sign-ins on that site complete on their own. If a site says no passkey is available, pick "Try another way". The passkeys tool lists them.
 - Confirm or sign buttons in wallets may require the human to approve in the sidebar. If declined, stop and report.
 - Pay attention to "Browser events" at the end of tool results: new tabs, wallet windows and dialogs appear there.
 - Be concise. When the task is done, reply with a short summary of what you did and what you saw.`;

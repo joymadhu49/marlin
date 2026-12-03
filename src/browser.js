@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { paths, chromiumPath, readJson, writeJson } from './paths.js';
 import { downloadFromStore, installFromPath, parseExtensionRef, idFromPublicKey } from './crx.js';
 import { sleep, settle, watch } from './settle.js';
+import { Passkeys, PasskeyStore, keyNameFor } from './passkeys.js';
+import { createSecretBackend } from './vault-backend.js';
 
 export { sleep, settle };
 
@@ -80,6 +82,7 @@ export class MarlinBrowser extends EventEmitter {
     this.touched = new Map(); // targetId -> last time it opened or changed route
     this.lastUrl = new Map();
     this.helper = null; // hidden page of the built-in extension, for chrome.* calls
+    this.passkeys = null; // Marlin's own passkey store, unless config.passkeys is "system"
   }
 
   // ---------- lifecycle ----------
@@ -104,6 +107,12 @@ export class MarlinBrowser extends EventEmitter {
       args: chromiumArgs(this.config, { background }),
     });
     this.cdp = this.browser._connection;
+    if (this.config.passkeys !== 'system') {
+      this.passkeys = new Passkeys({
+        store: new PasskeyStore({ file: paths.passkeys, secrets: createSecretBackend(), keyName: keyNameFor(paths.home) }),
+        note: (text) => this.#event(text),
+      });
+    }
     if (background) await this.#openInactiveWindow();
     this.builtinId = (await this.cdp.send('Extensions.loadUnpacked', { path: builtinDir })).id;
     for (const ext of this.registry()) {
@@ -264,6 +273,7 @@ export class MarlinBrowser extends EventEmitter {
     if (page.__marlin) return;
     page.__marlin = true;
     watch(page); // request tracking for settle() starts with the page
+    this.passkeys?.attach(page).catch(() => {});
     page.on('dialog', (dialog) => {
       const tid = page.target()._targetId;
       this.dialogs.set(tid, { type: dialog.type(), message: dialog.message(), dialog });

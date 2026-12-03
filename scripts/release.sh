@@ -74,10 +74,8 @@ xcrun stapler validate dist/Marlin.app
 spctl --assess --type execute dist/Marlin.app
 
 step "Building the DMG"
-STAGE="dist/build/dmg"; rm -rf "$STAGE" "$DMG"; mkdir -p "$STAGE"
-ditto dist/Marlin.app "$STAGE/Marlin.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Marlin $VERSION" -srcfolder "$STAGE" -ov -format UDZO -imagekey zlib-level=9 "$DMG" >/dev/null
+rm -f "$DMG"
+bash app/build-dmg.sh dist/Marlin.app "$VERSION" "$DMG"
 codesign --force --timestamp --sign "${MARLIN_SIGN_ID:-Developer ID Application: Joy Madhu (CJZMYQN8V6)}" "$DMG"
 
 step "Notarizing the DMG"

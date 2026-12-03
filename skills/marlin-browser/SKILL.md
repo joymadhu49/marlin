@@ -5,13 +5,14 @@ description: Drive Marlin, the Chromium browser built for AI agents, over MCP (t
 
 # Marlin browser
 
-Marlin is a rebranded open source Chromium with an agent daemon inside. Every agent (Claude Code, Codex, Hermes, Cursor, scripts) drives the SAME browser window and profile through the same 26 tools. The agent uses its own model; no OpenRouter or API key is involved on this path.
+Marlin is a rebranded open source Chromium with an agent daemon inside. Every agent (Claude Code, Codex, Hermes, Cursor, scripts) drives the SAME browser window and profile through the same 29 tools. The agent uses its own model; no OpenRouter or API key is involved on this path.
 
 What it does that normal browser automation cannot:
 - Installs any Chrome Web Store extension by ID or URL, keeping its real store ID.
 - Opens the real toolbar popup of an extension, or its pages in a tab, and reads/clicks inside them.
 - Survives MetaMask's LavaMoat lockdown (helper scripts run in an isolated world).
 - Unlocks wallets with passwords stored in the macOS Keychain. The agent never sees the password.
+- Keeps its own passkeys: when a site creates one, Marlin stores it and signs in with it afterwards, with no prompt and no fingerprint.
 - Detects wallet request windows (connect, sign, send) and makes them the active tab.
 - Signs logins and plain messages on its own, and pauses transactions, approvals and typed data for a human (signPolicy "smart").
 
@@ -36,6 +37,8 @@ What it does that normal browser automation cannot:
 Other tools: `tabs`, `new_tab`, `switch_tab`, `close_tab`, `navigate`, `history`, `wait {text|ms}`, `handle_dialog`, `evaluate` (page JS; blocked on wallet pages unless signPolicy is "allow").
 
 Uploading files: `upload_file {paths: ["/abs/path/video.mp4"]}` attaches local files with no native file picker. With no `ref` it uses the page's file input, which is usually hidden and so has no ref: open the upload dialog first (YouTube Studio: Create, then Upload videos), then call it. Pass `ref` of the file input, or of the button or drop zone that opens the picker, when a page has several. Paths are absolute; `~` is expanded. Large uploads continue in the page after the call returns: `wait {text}` for the site's own "upload complete" wording before publishing.
+
+Passkeys: Marlin is the passkey device. On a site's "create a passkey" step just click through; the passkey is created at once and a "Passkey created for <site>" event appears. Later passkey sign-ins on that site complete by themselves ("Signed in to <site> with the passkey for <account>"). `passkeys` lists what Marlin holds; `passkeys {delete: "<id>"}` removes one. Marlin cannot use passkeys kept elsewhere (iCloud Keychain, a phone, Google Password Manager): if a site says no passkey is available, choose "Try another way", sign in with the password or a code, then create a new passkey there for Marlin.
 
 ## 3. Extensions
 
@@ -159,7 +162,8 @@ curl -fsSL https://raw.githubusercontent.com/joymadhu49/marlin/main/scripts/get-
 | Click lands on the wrong thing | Snapshot said "covered by ..."? Close the overlay or scroll first; or `screenshot {annotate:true}`. |
 | Extension "not found" | `extensions {}`; names match case insensitively, ids always work. |
 | "No file input on this page" from `upload_file` | Open the site's upload dialog first, or pass the `ref` of its upload button. |
-| A site offers no passkey for "this device" | Expected: Marlin has no Touch ID or iCloud Keychain passkeys. A phone (QR code) or a security key works; otherwise sign in with a password. |
+| "No passkeys available" or a passkey prompt that fails at once | The account's passkey lives outside Marlin. Use "Try another way" (password, code), then create a passkey on that site so Marlin holds one. |
+| A site needs a security key or a phone passkey | The human runs `marlin config passkeys system` and restarts Marlin: Chromium's own passkey dialog returns and Marlin's passkeys pause. `marlin config passkeys builtin` switches back. |
 | Wallet says locked after a restart | Expected. `unlock_extension`. |
 
 Data lives in `~/Library/Application Support/Marlin` (profile, extensions, screenshots, config). `MARLIN_HOME` overrides it. Source: `~/Projects/marlin`.
