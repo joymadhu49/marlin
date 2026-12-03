@@ -16,9 +16,11 @@ import { Agent, listModels, openRouterKey } from './agent.js';
 import { runUpdater, canUpdate } from './updates.js';
 import { listSecrets, setSecret, removeSecret, warmSecrets } from './vault.js';
 
-export async function startDaemon({ headless } = {}) {
+export async function startDaemon({ headless, background } = {}) {
   const config = loadConfig();
   if (headless != null) config.headless = headless;
+  // Set when an agent, not a person, started Marlin: the window opens behind other apps.
+  if (background != null) config.background = background;
   const token = readJson(paths.state, {}).token || randomBytes(24).toString('hex');
   writeJson(paths.state, { port: config.port, cdpPort: config.cdpPort, token, pid: process.pid, startedAt: new Date().toISOString() }, true);
 

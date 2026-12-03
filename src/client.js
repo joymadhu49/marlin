@@ -14,7 +14,8 @@ export async function daemonUp() {
   } catch { return false; }
 }
 
-export async function ensureDaemon({ headless } = {}) {
+/** background: an agent is starting Marlin, so its window must not take over the screen. */
+export async function ensureDaemon({ headless, background } = {}) {
   // Several agents may make their first call at once: only one may launch.
   const lock = join(paths.home, 'starting.lock');
   for (let i = 0; i < 120; i++) {
@@ -37,18 +38,19 @@ export async function ensureDaemon({ headless } = {}) {
     }
     try {
       closeSync(fd);
-      await launch(headless);
+      await launch(headless, background);
       return;
     } finally { rmSync(lock, { force: true }); }
   }
   throw new Error(`Marlin did not start. See ${paths.log}`);
 }
 
-async function launch(headless) {
+async function launch(headless, background) {
   if (await daemonUp()) return;
   const out = openSync(paths.log, 'a');
   const args = [join(ROOT, 'src', 'cli.js'), 'start'];
   if (headless) args.push('--headless');
+  if (background) args.push('--background');
   try {
     const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', out, out] });
     await new Promise((resolve, reject) => {

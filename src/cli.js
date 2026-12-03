@@ -9,8 +9,10 @@ const args = rest.filter((a) => !a.startsWith('--'));
 
 const HELP = `marlin, a Chromium browser built for AI agents
 
-  marlin start [--headless]       launch the browser + agent daemon (foreground)
-  marlin open [url]               start in the background if needed, open a tab
+  marlin start [--headless] [--background]
+                                  launch the browser + agent daemon (foreground process).
+                                  --background opens the window behind other apps
+  marlin open [url]               start if needed, open a tab and bring Marlin to the front
   marlin stop                     close the browser
   marlin status
   marlin mcp [--headless]         MCP server on stdio (Claude Code, Codex, Cursor, Hermes)
@@ -34,13 +36,14 @@ async function main() {
       const { daemonUp } = await import('./client.js');
       if (await daemonUp()) { console.log('Marlin is already running'); return; }
       const { startDaemon } = await import('./server.js');
-      await startDaemon({ headless: flag('--headless') ? true : undefined });
+      await startDaemon({ headless: flag('--headless') ? true : undefined, background: flag('--background') ? true : undefined });
       return;
     }
     case 'open': {
       const { ensureDaemon, runTool } = await import('./client.js');
       await ensureDaemon();
-      await runTool('new_tab', args[0] ? { url: args[0] } : {});
+      // A person asked for this, so the window comes to the front.
+      await runTool('new_tab', args[0] ? { url: args[0], focus: true } : { focus: true });
       return;
     }
     case 'mcp': {
@@ -63,13 +66,13 @@ async function main() {
     }
     case 'tools': {
       const { ensureDaemon, listTools } = await import('./client.js');
-      await ensureDaemon();
+      await ensureDaemon({ background: true });
       for (const t of await listTools()) console.log(`${t.name.padEnd(20)} ${t.description}`);
       return;
     }
     case 'tool': {
       const { ensureDaemon, runTool } = await import('./client.js');
-      await ensureDaemon();
+      await ensureDaemon({ background: true });
       const out = await runTool(args[0], args[1] ? JSON.parse(args[1]) : {});
       console.log(out.text);
       if (out.file) console.log(`(image: ${out.file})`);
@@ -78,7 +81,7 @@ async function main() {
     case 'install':
     case 'extensions': {
       const { ensureDaemon, runTool } = await import('./client.js');
-      await ensureDaemon();
+      await ensureDaemon({ background: true });
       const out = cmd === 'install' ? await runTool('install_extension', { source: args[0] }) : await runTool('extensions');
       console.log(out.text);
       return;

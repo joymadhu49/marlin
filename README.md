@@ -53,7 +53,7 @@ Normal agent browsers break on extensions. Branded Chrome no longer loads unpack
 
 - **Chromium**: the latest open source snapshot (`marlin fetch-chromium`), rebranded as Marlin.app.
 - **Daemon** (`src/server.js`): launches Chromium with a pipe (for the Extensions CDP domain) and a loopback debugging port, then serves the tools.
-- **Tools** (`src/tools.js`): 26 tools shared by every front door: tabs, navigate, snapshot with element refs, screenshot (optionally annotated), click/type/press/scroll, extensions, open_extension, wait_for_tab, secrets, fill_secret, unlock_extension, and more.
+- **Tools** (`src/tools.js`): 27 tools shared by every front door: tabs, navigate, snapshot with element refs, screenshot (optionally annotated), click/type/press/scroll, upload_file, extensions, open_extension, wait_for_tab, secrets, fill_secret, unlock_extension, and more.
 - **MCP** (`marlin mcp`): stdio server. Listing tools never starts the browser; the first tool call does.
 - **CLI**: `marlin tool <name> '<json>'` for agents without MCP.
 - **HTTP**: `POST 127.0.0.1:47615/tools/<name>` with the bearer token from `state.json`.
@@ -64,8 +64,9 @@ Normal agent browsers break on extensions. Branded Chrome no longer loads unpack
 ## Commands
 
 ```
-marlin start [--headless]      run in the foreground
-marlin open [url]              start if needed, open a tab
+marlin start [--headless] [--background]
+                               run in the foreground; --background opens the window behind other apps
+marlin open [url]              start if needed, open a tab and bring Marlin to the front
 marlin stop | status | version
 marlin update                  check for a new release
 marlin setup                   reconnect Claude Code, Codex and Hermes
@@ -74,6 +75,8 @@ marlin secret set <name>       store a wallet password in the OS-protected store
 marlin config signPolicy smart|ask|allow
 marlin tools | tool <name> '<json>'
 ```
+
+Agents work behind whatever you are doing: when an agent starts Marlin (MCP or `marlin tool`), the window opens without coming to the front, and new tabs, tab switches and screenshots never raise it. Opening Marlin.app yourself, `marlin open`, or a tool call with `focus: true` brings it forward. `marlin config headless true` hides the window entirely.
 
 Data: `~/Library/Application Support/Marlin` on macOS; `%LOCALAPPDATA%\Marlin` on Windows (profile, extensions, screenshots, config, log). Windows approval cards and tabs are supported; native desktop approval notifications are currently macOS-only.
 

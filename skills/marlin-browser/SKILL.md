@@ -21,6 +21,7 @@ What it does that normal browser automation cannot:
 - No MCP? Use the CLI, same tools: `marlin tool <name> '<json args>'`, e.g. `marlin tool navigate '{"url":"example.com"}'`. Screenshots print a PNG path you can open.
 - `marlin` missing? On macOS, run `/Applications/Marlin.app/Contents/Resources/node/bin/node /Applications/Marlin.app/Contents/Resources/app/src/cli.js`. On Windows, run `marlin.cmd` from the extracted package or its bundled `node\node.exe src\cli.js`. Installation is in section 8.
 - The browser starts on the first tool call (about 5 s). `marlin status` shows it. Tool listing never starts it.
+- Marlin stays behind the human's other apps: starting it, `new_tab`, `switch_tab` and `screenshot` never raise the window, and the page keeps rendering there. Pass `focus: true` to `new_tab` or `switch_tab` only when the human has to look at the page now (a login, a captcha).
 
 ## 2. The core loop
 
@@ -33,6 +34,8 @@ What it does that normal browser automation cannot:
 7. Coordinates (`click {x,y}`) only as a last resort, e.g. canvas apps.
 
 Other tools: `tabs`, `new_tab`, `switch_tab`, `close_tab`, `navigate`, `history`, `wait {text|ms}`, `handle_dialog`, `evaluate` (page JS; blocked on wallet pages unless signPolicy is "allow").
+
+Uploading files: `upload_file {paths: ["/abs/path/video.mp4"]}` attaches local files with no native file picker. With no `ref` it uses the page's file input, which is usually hidden and so has no ref: open the upload dialog first (YouTube Studio: Create, then Upload videos), then call it. Pass `ref` of the file input, or of the button or drop zone that opens the picker, when a page has several. Paths are absolute; `~` is expanded. Large uploads continue in the page after the call returns: `wait {text}` for the site's own "upload complete" wording before publishing.
 
 ## 3. Extensions
 
@@ -152,9 +155,13 @@ curl -fsSL https://raw.githubusercontent.com/joymadhu49/marlin/main/scripts/get-
 | "Marlin did not start" | `tail -50 ~/Library/Application Support/Marlin/marlin.log`. A crashed browser can leave a profile lock: `marlin stop`, then retry. |
 | Unknown or stale ref | Take a new `snapshot` on the right `tab`. |
 | Popup vanished | Toolbar popups close when they lose focus. Use `open_extension` with `mode: "tab"`. |
+| "A JavaScript dialog is open" or OPEN DIALOG in a snapshot | The page is frozen by alert/confirm/prompt. `handle_dialog {accept}` first, then carry on. |
 | Tool times out | A JS dialog may be open: check events, then `handle_dialog`. |
+| Snapshot after a click looks unchanged | The page was still loading something slow. `wait {text}` for the expected result, or take a new `snapshot`. |
 | Click lands on the wrong thing | Snapshot said "covered by ..."? Close the overlay or scroll first; or `screenshot {annotate:true}`. |
 | Extension "not found" | `extensions {}`; names match case insensitively, ids always work. |
+| "No file input on this page" from `upload_file` | Open the site's upload dialog first, or pass the `ref` of its upload button. |
+| A site offers no passkey for "this device" | Expected: Marlin has no Touch ID or iCloud Keychain passkeys. A phone (QR code) or a security key works; otherwise sign in with a password. |
 | Wallet says locked after a restart | Expected. `unlock_extension`. |
 
 Data lives in `~/Library/Application Support/Marlin` on macOS or `%LOCALAPPDATA%\Marlin` on Windows (profile, extensions, screenshots, config). `MARLIN_HOME` overrides either location. Source: `~/Projects/marlin`.
