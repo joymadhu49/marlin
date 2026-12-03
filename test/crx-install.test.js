@@ -37,7 +37,7 @@ test('a symlink alias of the destination is also a safe reinstall', async (t) =>
   const { root, extensions, dest } = await fixture(t);
   await extension(dest);
   const alias = join(root, 'alias');
-  await symlink(dest, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  await symlink(dest, alias, 'dir');
   await installFromPath(alias, extensions);
   assert.equal(await readFile(join(dest, 'content.js'), 'utf8'), 'original');
 });
@@ -73,7 +73,7 @@ test('a replacement preserves the external source and removes stale installed fi
   assert.deepEqual(await readdir(extensions), [id]);
 });
 
-test('a failed copy preserves the previous install and cleans staging', { skip: process.platform === 'win32' }, async (t) => {
+test('a failed copy preserves the previous install and cleans staging', async (t) => {
   const { root, extensions, dest } = await fixture(t);
   const source = join(root, 'source');
   await extension(source, 'new');

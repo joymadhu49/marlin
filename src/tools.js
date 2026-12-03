@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { writeFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, win32 } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { paths } from './paths.js';
 import { snapshotInPage, locateRef, focusRef, selectRef, annotateRefs, fileInputFor } from './snapshot.js';
 import { listSecrets, revealSecret, redact } from './vault.js';
@@ -536,7 +536,7 @@ function normKey(k) {
 export function localFile(input) {
   const raw = String(input).trim();
   const file = /^~(?:[\\/]|$)/.test(raw) ? join(homedir(), raw.slice(1).replace(/^[\\/]+/, '')) : raw;
-  if (!isAbsolute(file) && !win32.isAbsolute(file)) throw new Error(`Pass an absolute path, not "${raw}"`);
+  if (!isAbsolute(file)) throw new Error(`Pass an absolute path, not "${raw}"`);
   let stat;
   try { stat = statSync(file); } catch { throw new Error(`No file at ${file}`); }
   if (!stat.isFile()) throw new Error(`${file} is not a file`);

@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-test('macOS signing preserves downloader entitlements before signing its containing bundle', { skip: process.platform === 'win32' }, t => {
+test('macOS signing preserves downloader entitlements before signing its containing bundle', t => {
   const dir = mkdtempSync(join(tmpdir(), 'marlin signing [test] '));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const app = join(dir, 'Marlin.app');

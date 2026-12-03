@@ -19,7 +19,7 @@ function about() {
     constructor() { socket = this; }
     send(message) { sent.push(JSON.parse(message)); }
   }
-  // Exercise the plain-text (Windows GitHub notes) path without an HTML DOM.
+  // Exercise the plain-text path without an HTML DOM.
   class DOMParser { parseFromString() { return { querySelectorAll: () => [], querySelector: () => null }; } }
   const context = vm.createContext({ document: { querySelector: get, createElement: element },
     self: { MARLIN: { port: 1, token: 'test' } }, WebSocket: FakeWebSocket, DOMParser });
@@ -27,20 +27,20 @@ function about() {
   return { get, sent, update: value => socket.onmessage({ data: JSON.stringify({ type: 'update_status', ...value }) }) };
 }
 
-test('Windows release notes remain plain text and install uses the browser update channel', () => {
+test('Plain-text release notes stay plain text and install uses the browser update channel', () => {
   const { get, sent, update } = about();
-  const notes = '# New release\n<img src=x onerror=alert(1)>\nMarlin for **Windows** with [updates](https://example.invalid).\n\n'
-    + '| Package | Use |\n| --- | --- |\n| x64 | Most PCs |\n\n- Windows `updates`\n- <b>Second</b> item\n\nLater paragraph.\n- Later list';
-  update({ event: 'available', version: '0.3.0-windows.3', notes, size: 1048576 });
+  const notes = '# New release\n<img src=x onerror=alert(1)>\nMarlin for **macOS** with [updates](https://example.invalid).\n\n'
+    + '| Package | Use |\n| --- | --- |\n| x64 | Most PCs |\n\n- macOS `updates`\n- <b>Second</b> item\n\nLater paragraph.\n- Later list';
+  update({ event: 'available', version: '0.3.3', notes, size: 1048576 });
   const [summary, list] = get('#updNotes').children;
-  assert.equal(summary.textContent, 'Marlin for Windows with updates.');
-  assert.deepEqual(list.children.map(item => item.textContent), ['Windows updates', '<b>Second</b> item']);
+  assert.equal(summary.textContent, 'Marlin for macOS with updates.');
+  assert.deepEqual(list.children.map(item => item.textContent), ['macOS updates', '<b>Second</b> item']);
   assert.equal(get('#updNotes').children.length, 2);
   assert.equal(get('#updSize').textContent, '1 MB');
   assert.equal(get('#install').hidden, false);
   get('#install').onclick();
   assert.equal(sent[0].type, 'install_update');
-  update({ event: 'progress', version: '0.3.0-windows.3', percent: 30 });
+  update({ event: 'progress', version: '0.3.3', percent: 30 });
   assert.equal(get('#check').disabled, true);
   assert.equal(get('#install').hidden, true);
   assert.equal(get('#barFill').style.width, '30%');
@@ -49,7 +49,7 @@ test('Windows release notes remain plain text and install uses the browser updat
 test('release notes without a paragraph or list are shown unchanged', () => {
   const { get, update } = about();
   const notes = '# Heading only\n| a | b |';
-  update({ event: 'available', version: '0.3.0-windows.3', notes });
+  update({ event: 'available', version: '0.3.3', notes });
   assert.equal(get('#updNotes').children.length, 1);
   assert.equal(get('#updNotes').children[0].textContent, notes);
 });

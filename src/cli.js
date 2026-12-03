@@ -110,11 +110,6 @@ async function main() {
       return;
     }
     case 'setup': {
-      if (process.platform === 'win32') {
-        const { setupWindows } = await import('./setup-windows.js');
-        setupWindows();
-        return;
-      }
       // Wire Marlin into Claude Code, Codex and Hermes (MCP + skill).
       const { spawnSync } = await import('node:child_process');
       const { join } = await import('node:path');
@@ -126,11 +121,6 @@ async function main() {
       const { daemonUp } = await import('./client.js');
       const { runUpdater, canUpdate } = await import('./updates.js');
       if (!canUpdate()) {
-        if (process.platform === 'win32') {
-          console.log('In-browser Windows updates require a packaged Windows release and its bundled runtime. Start it with marlin.cmd.');
-          console.log('Download the Windows release from https://github.com/joymadhu49/marlin/releases. Development checkouts update with git pull.');
-          return;
-        }
         console.log('This copy is a dev checkout. Update with: git pull && bash install.sh');
         console.log('Or install the release: curl -fsSL https://raw.githubusercontent.com/joymadhu49/marlin/main/scripts/get-marlin.sh | bash');
         return;

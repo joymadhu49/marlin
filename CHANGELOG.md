@@ -6,6 +6,7 @@
 - Agents work in the background: starting Marlin from an agent, opening a tab, switching tabs and taking a screenshot no longer bring the window in front of what you are doing. The window keeps rendering while it is covered. `marlin open`, Marlin.app and `focus: true` still bring it forward.
 - New upload_file tool attaches local files to a page without the native file picker, for example a video in YouTube Studio.
 - Faster on busy sites: clicks and key presses no longer wait out a fixed 2.5 seconds on pages that poll in the background (mail, dashboards, YouTube Studio), long text is entered about 100 times faster, and scrolling returns as soon as it stops.
+- Marlin is macOS only from this release. The Windows packages, their updater and their build pipeline are removed; Windows copies already installed keep running but get no further updates.
 - A click that opens a JavaScript alert or confirm returns at once instead of hanging for a minute, and no longer leaves the mouse button stuck for the clicks that follow.
 
 ## 0.3.1

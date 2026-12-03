@@ -4,7 +4,7 @@
 import puppeteer from 'puppeteer-core';
 import { EventEmitter } from 'node:events';
 import { readFileSync, existsSync, cpSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { isAbsolute, join, win32 } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { paths, chromiumPath, readJson, writeJson } from './paths.js';
 import { downloadFromStore, installFromPath, parseExtensionRef, idFromPublicKey } from './crx.js';
@@ -455,8 +455,8 @@ export class MarlinBrowser extends EventEmitter {
 
   async installExtension(source) {
     const prodversion = (await this.browser.version()).split('/')[1];
-    const local = isAbsolute(source) || win32.isAbsolute(source) || source.startsWith('~') || !parseExtensionRef(source);
-    const expanded = /^~(?:[\\/]|$)/.test(source) ? join(homedir(), source.slice(1).replace(/^[\\/]+/, '')) : source;
+    const local = isAbsolute(source) || source.startsWith('~') || !parseExtensionRef(source);
+    const expanded = /^~(?:\/|$)/.test(source) ? join(homedir(), source.slice(1).replace(/^\/+/, '')) : source;
     const result = local
       ? await installFromPath(expanded, paths.extensions)
       : await downloadFromStore(source, paths.extensions, prodversion);
