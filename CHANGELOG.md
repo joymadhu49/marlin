@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- Passkeys work. Marlin is now its own passkey device: when a site offers "create a passkey", Marlin stores it and signs in with it from then on, without a prompt, so agents can use passkey logins too. Passkeys are encrypted on disk and the key stays in the macOS Keychain. The new `passkeys` tool lists and deletes them.
+- Passkeys kept elsewhere (iCloud Keychain, a phone, Google Password Manager) still cannot be used in Marlin: sign in another way once, then create a passkey for Marlin on that site. `marlin config passkeys system` brings back Chromium's own dialog for security keys and phones.
+- The installer disk image has a designed window: Marlin on the left, Applications on the right, and the instruction in between.
+
 ## 0.3.2
 
 - Google accounts stay signed in. Marlin handed Chromium a placeholder OAuth client, which switched on Chromium's own Google account sync logic; without real credentials it signed you out of Google sites at the next start, or 12 hours after signing in. Browser sign-in is now off and web sign-in is left alone.

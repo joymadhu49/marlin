@@ -464,6 +464,21 @@ export function buildTools(mb, hooks = {}) {
     text: listSecrets().length ? `Stored secrets: ${listSecrets().join(', ')}` : 'No secrets stored. The human adds them with: marlin secret set <name>',
   }));
 
+  def('passkeys', 'List the passkeys Marlin holds, or delete one. Marlin creates a passkey whenever a site offers "create a passkey" and signs in with it automatically afterwards; no tool call is needed for either.', {
+    delete: z.string().optional().describe('Short id of a passkey to delete, as shown in the list'),
+  }, async ({ delete: id }) => {
+    if (!mb.passkeys) return { text: 'Marlin passkeys are off (config passkeys is "system"). Turn them on with: marlin config passkeys builtin, then restart Marlin.' };
+    await mb.passkeys.ready;
+    if (id) {
+      const gone = await mb.passkeys.remove(id);
+      if (!gone) throw new Error(`No passkey with id "${id}". Call passkeys without arguments to list them.`);
+      return { text: `Deleted the passkey for ${gone.account} on ${gone.site}. The site still lists it until you remove it there too.` };
+    }
+    const all = mb.passkeys.list();
+    if (!all.length) return { text: 'No passkeys yet. Sign in to a site the usual way, then use its "create a passkey" option: Marlin stores it and uses it for later sign-ins.' };
+    return { text: ['Passkeys Marlin holds:', ...all.map((p) => `- ${p.site}  ${p.account}  id ${p.id}  created ${p.created.slice(0, 10)}  sign-ins ${p.signIns}`)].join('\n') };
+  });
+
   def('fill_secret', 'Type a stored secret (e.g. a wallet password) into a field by ref without ever revealing it. submit=true presses Enter.', {
     ref, name: z.string(), submit: z.boolean().optional(), tab,
   }, async ({ ref: r, name, submit, tab: id }) => {

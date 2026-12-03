@@ -73,7 +73,7 @@ if [ -n "\${MUTATE_SOURCE:-}" ]; then echo changed >> CHANGELOG.md; fi`);
   script(join(dir, 'bin/codesign'), 'if [ "$1" = --verify ] && [ "${FAIL_VALIDATION:-}" = signature ]; then exit 8; fi');
   script(join(dir, 'bin/spctl'), 'if [ "${FAIL_VALIDATION:-}" = assessment ]; then exit 8; fi');
   script(join(dir, 'bin/ditto'), 'exit 0');
-  script(join(dir, 'bin/hdiutil'), 'printf dmg > "${@: -1}"');
+  script(join(dir, 'app/build-dmg.sh'), 'printf dmg > "$3"');
   script(join(dir, 'bin/gh'), 'if [ "$1 $2" = "release view" ]; then exit 1; fi\nprintf "%s\\n" "$@" > "$GITHUB_CALLED"');
   script(join(dir, 'bin/git'), 'if [ "$1" = ls-remote ]; then printf "%s" "${EXISTING_TAG:-}"; exit 0; fi\nexec /usr/bin/git "$@"');
   script(join(dir, 'vendor/sparkle/bin/sign_update'), 'echo \'sparkle:edSignature="fixture" length="3"\'');
@@ -155,3 +155,27 @@ for (const failure of ['signature', 'assessment']) {
     assert.equal(existsSync(join(dir, 'dist/appcast.xml')), false);
   });
 }
+
+test('the installer image tools are pinned by version and hash', () => {
+  const lines = readFileSync(join(root, 'app/dmg/requirements.txt'), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('#'));
+  const packages = lines.filter(l => !l.startsWith(' '));
+  assert.deepEqual(packages.map(l => l.split('==')[0]).sort(), ['dmgbuild', 'ds-store', 'mac-alias']);
+  for (const line of packages) assert.match(line, /^[a-z-]+==\d+\.\d+\.\d+ \\$/, line);
+  assert.ok(lines.filter(l => /^\s+--hash=sha256:[a-f0-9]{64}/.test(l)).length >= packages.length);
+  assert.match(readFileSync(join(root, 'app/build-dmg.sh'), 'utf8'), /pip install [^\n]*--require-hashes/);
+});
+
+test('the installer window layout matches its artwork', () => {
+  const settings = readFileSync(join(root, 'app/dmg/settings.py'), 'utf8');
+  const art = readFileSync(join(root, 'app/dmg/background.svg'), 'utf8');
+  const [, width, height] = art.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number);
+  const [, w, h] = settings.match(/window_rect = \(\(\d+, \d+\), \((\d+), (\d+)\)\)/).map(Number);
+  assert.equal(w, width);
+  assert.equal(h, height + 32, 'the window height includes the 32 pt title bar');
+  const spots = [...settings.matchAll(/"(Marlin\.app|Applications)": \((\d+), (\d+)\)/g)].map(m => [Number(m[2]), Number(m[3])]);
+  assert.equal(spots.length, 2);
+  for (const [x, y] of spots) assert.match(art, new RegExp(`Icon centres: [^\\n]*\\b${x},${y}\\b`));
+  assert.match(art, /\{\{VERSION\}\}/);
+  // Finder labels are dark in both appearances, so the canvas must stay light.
+  assert.match(art, /id="canvas"[\s\S]*?stop-color="#f[0-9a-f]{5}"/);
+});

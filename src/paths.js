@@ -15,6 +15,7 @@ export const paths = {
   state: join(HOME, 'state.json'),
   config: join(HOME, 'config.json'),
   secrets: join(HOME, 'secrets.json'),
+  passkeys: join(HOME, 'passkeys.enc'),
   shots: join(HOME, 'screenshots'),
   downloads: join(HOME, 'downloads'),
   log: join(HOME, 'marlin.log'),
@@ -62,6 +63,9 @@ const DEFAULT_CONFIG = {
   // Leaner Chromium flags + Memory Saver. Extra flags go in chromiumFlags.
   lowMemory: true,
   chromiumFlags: [],
+  // "builtin": Marlin creates and keeps passkeys itself, so agents can sign in with them.
+  // "system": Chromium's own dialog (security keys and phones; no passkeys on this Mac).
+  passkeys: 'builtin',
 };
 
 export function loadConfig() {
