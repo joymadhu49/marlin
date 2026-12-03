@@ -6,6 +6,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA27FdIiCfMVrVDFM3lYbdqMwt2owbaU8ifH38gQBJ4Q37d59tO+FZNS1Tdl6yptWYwf5obI0sf6oD8JVpLL6aFVlHSbCyoDtT+DYYeSiSbdMcskqMXCzTWjvp2FGEd9rklGIo1JMY5vGIaMBQIlLT5iLYVcAndgceRPlhtASZ1E0VdcZYxWIaIVC6PPmhFF8YpnofjZk3QQ32iH31brAkbtuSIpCzxsTT5wMKvjKe7oe0Ix58jfqIUELnYgh1nqTmw7XVO9GmsyVobhBKiYdQ4fvS4iZ8ZAGrRA/9SBwCEx7DQiYxWHTJTb39hne47ik0h0uLq/Wg5b2Qjk/qYJ7lJQIDAQAB",
   "minimum_chrome_version": "120",
   "permissions": [
+    "debugger",
     "management",
     "sidePanel",
     "storage",

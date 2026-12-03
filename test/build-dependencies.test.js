@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const common = fileURLToPath(new URL('../scripts/build-common.sh', import.meta.url));
-const shellTest = (name, fn) => test(name, { skip: process.platform === 'win32' ? 'macOS Bash build scripts' : false }, fn);
+const shellTest = test;
 function fixture(t, scripts) {
   const dir = mkdtempSync(join(tmpdir(), 'marlin-build-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -124,6 +124,33 @@ export function locateRef(ref) {
   return { x, y, covered, coveredBy: covered ? (top.innerText || top.tagName).slice(0, 60) : null, label, tag: el.tagName.toLowerCase(), type: el.type || null };
 }
 
+/**
+ * The <input type=file> to attach files to: the ref itself, an input inside or
+ * labelled by it, or with no ref the page's file input (open shadow roots
+ * included). Returns null when the ref is something else, such as a button.
+ */
+export function fileInputFor(ref) {
+  const isFile = (el) => !!el && el.tagName === 'INPUT' && el.type === 'file';
+  if (ref) {
+    const el = window.__marlinRefs && window.__marlinRefs.get(ref);
+    if (!el || !el.isConnected) return null;
+    if (isFile(el)) return el;
+    if (el.tagName === 'LABEL' && isFile(el.control)) return el.control;
+    return el.querySelector?.('input[type=file]') || null;
+  }
+  const found = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (isFile(el)) found.push(el);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  // Prefer one the page can still use; the last added is usually the open dialog's.
+  const usable = found.filter((el) => !el.disabled);
+  return usable.at(-1) || null;
+}
+
 export function focusRef(ref, clear) {
   const el = window.__marlinRefs && window.__marlinRefs.get(ref);
   if (!el || !el.isConnected) return false;

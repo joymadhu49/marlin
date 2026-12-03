@@ -1,22 +1,15 @@
-// Both platform updaters report progress through the same browser controls.
+// The Sparkle helper reports progress as JSON lines; the browser UI and the CLI show them.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ROOT } from './paths.js';
-import { canUpdateWindows, runWindowsUpdater } from './updates-windows.js';
 
 export const helperPath = join(ROOT, '..', '..', 'Helpers', 'Marlin Updater.app', 'Contents', 'MacOS', 'Marlin Updater');
-export const canUpdate = () => process.platform === 'win32' ? canUpdateWindows() : existsSync(helperPath);
-
-export function runUpdater(mode, onEvent = () => {}, options = {}) {
-  return process.platform === 'win32'
-    ? runWindowsUpdater(mode, onEvent, options)
-    : runMacUpdater(mode, onEvent);
-}
+export const canUpdate = () => existsSync(helperPath);
 
 /** Runs the helper in a JSON mode and calls onEvent for each line. Resolves with the last event. */
-export function runMacUpdater(mode, onEvent = () => {}) {
+export function runUpdater(mode, onEvent = () => {}) {
   return new Promise((resolve) => {
     if (!existsSync(helperPath)) {
       const e = { event: 'error', message: 'This is a development build. Update it with git pull and install.sh.' };

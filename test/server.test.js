@@ -132,8 +132,8 @@ test('tools require authorization and authenticated requests still route', async
 test('concurrent update requests launch only one installer and recover after failure', async () => {
   let rejectInstall;
   const calls = [];
-  updater = (mode, onEvent, options) => {
-    calls.push({ mode, options });
+  updater = (mode) => {
+    calls.push({ mode });
     return new Promise((resolve, reject) => { rejectInstall = reject; });
   };
   const headers = { Authorization: `Bearer ${token}` };
@@ -144,7 +144,6 @@ test('concurrent update requests launch only one installer and recover after fai
     await request('/update', { method: 'POST', headers, body: {} });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].mode, 'install');
-    assert.equal(typeof calls[0].options.shutdown, 'function');
     rejectInstall(new Error('Network unavailable'));
     await new Promise(resolve => setImmediate(resolve));
     updater = async (mode, onEvent) => onEvent({ event: 'none' });

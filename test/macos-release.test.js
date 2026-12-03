@@ -19,7 +19,7 @@ function script(path, body) {
   writeFileSync(path, `#!/bin/bash\nset -eu\n${body}\n`, { mode: 0o755 });
 }
 
-test('Sparkle build numbers preserve ordering and reject prerelease or colliding versions', { skip: process.platform === 'win32' }, () => {
+test('Sparkle build numbers preserve ordering and reject prerelease or colliding versions', () => {
   const build = version => run('/bin/bash', ['-c', 'source "$1"; macos_build_number "$2"', 'test', join(root, 'scripts/build-common.sh'), version]);
   for (const [version, expected] of [['0.2.2', '202'], ['0.3.0', '300'], ['1.4.12', '10412']]) {
     const result = build(version);

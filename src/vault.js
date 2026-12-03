@@ -1,10 +1,10 @@
-// Secrets live in macOS Keychain or Windows DPAPI-protected files. Agents can ask
+// Secrets live in the macOS Keychain. Agents can ask
 // Marlin to type a secret into a field, but no tool ever returns its value,
 // and every tool output is scrubbed for known secret values as a backstop.
 import { paths, readJson, writeJson } from './paths.js';
 import { createSecretBackend, validSecretName, validateSecretName } from './vault-backend.js';
 
-const backend = createSecretBackend({ home: paths.home });
+const backend = createSecretBackend();
 const cache = new Map();
 
 export function listSecrets() {

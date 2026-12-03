@@ -32,17 +32,12 @@ async function install(source) {
   assert.equal(entry.id, extensionId);
   return calls[0];
 }
-for (const source of [
-  `C:\\Users\\Agent\\Extensions\\${extensionId}`,
-  `C:/Users/Agent/Extensions/${extensionId}`,
-  `\\\\server\\share\\${extensionId}`,
-  `/tmp/${extensionId}`,
-]) {
+for (const source of [`/tmp/${extensionId}`, `/Users/agent/My Extensions/${extensionId}`]) {
   test(`absolute local extension stays local: ${source}`, async () => {
     assert.deepEqual(await install(source), ['local', source]);
   });
 }
-for (const source of ['~/extension', '~\\extension', '~']) {
+for (const source of ['~/extension', '~']) {
   test(`tilde path uses OS home without HOME: ${source}`, async (t) => {
     const previous = process.env.HOME;
     delete process.env.HOME;

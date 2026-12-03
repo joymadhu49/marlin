@@ -2,11 +2,14 @@
 // built-in sidebar agent. Each tool returns { text, image? }.
 import { z } from 'zod';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { paths } from './paths.js';
-import { snapshotInPage, locateRef, focusRef, selectRef, annotateRefs } from './snapshot.js';
+import { snapshotInPage, locateRef, focusRef, selectRef, annotateRefs, fileInputFor } from './snapshot.js';
 import { listSecrets, revealSecret, redact } from './vault.js';
 import { settle, sleep } from './browser.js';
+import { markAction } from './settle.js';
 import { selectAll } from './keyboard.js';
 
 // Helper scripts run in an isolated world: same DOM, but immune to page side
@@ -15,6 +18,24 @@ const iso = (page) => page.mainFrame().isolatedRealm();
 
 const tab = z.string().optional().describe('Tab id from `tabs`. Defaults to the active tab.');
 const ref = z.string().describe('Element ref from the latest snapshot, e.g. "e12".');
+
+// Text longer than this goes in a line at a time instead of a key at a time.
+const TYPE_BY_KEY_MAX = 120;
+
+/**
+ * Types text into the focused element. Short text is real key presses. Long
+ * text (a description, a post) is inserted line by line, the way an input
+ * method commits text, with a real Enter between lines: about 100x faster and
+ * the page sees the same input events.
+ */
+export async function enterText(keyboard, text, { byKey = false } = {}) {
+  if (byKey || text.length <= TYPE_BY_KEY_MAX) return keyboard.type(text, { delay: 8 });
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (i) await keyboard.press('Enter');
+    if (lines[i]) await keyboard.sendCharacter(lines[i]);
+  }
+}
 
 // Wallet buttons that move funds or grant permissions.
 const SIGN_WORDS = /^(confirm|sign|approve|send|swap|transfer|pay|bridge|stake|deposit|withdraw|accept|allow|submit|continue to sign)\b/i;
@@ -27,8 +48,17 @@ export function buildTools(mb, hooks = {}) {
   let refTab = null;
   const pageForRef = (id, r) => mb.pageFor(id || (r && refTab && mb.browser.targets().some((x) => x._targetId === refTab) ? refTab : undefined));
 
+  // A JavaScript dialog freezes its page: scripts, input and snapshots all wait for it.
+  const DIALOG_OPEN = 'A JavaScript dialog is open on this tab. Call handle_dialog first.';
+  const unfrozen = (page) => { if (mb.dialogs.has(page.target()._targetId)) throw new Error(DIALOG_OPEN); };
+
   async function snapshotText(page, opts = {}) {
     refTab = page.target()._targetId;
+    const open = mb.dialogs.get(page.target()._targetId);
+    if (open) {
+      return [`Tab ${page.target()._targetId.slice(0, 8)}`, `URL: ${page.url()}`,
+        `OPEN DIALOG: ${open.type} "${open.message}". Call handle_dialog first; the page is frozen until then.`].join('\n');
+    }
     const s = await withTimeout(iso(page).evaluate(snapshotInPage, { maxItems: opts.maxItems ?? 250, textChars: opts.text === false ? 0 : 1500 }), 15_000, 'snapshot');
     const tabId = page.target()._targetId.slice(0, 8);
     const ext = mb.extensionForUrl(s.url);
@@ -46,9 +76,18 @@ export function buildTools(mb, hooks = {}) {
   }
 
   async function act(page, fn) {
-    if (mb.dialogs.has(page.target()._targetId)) throw new Error('A JavaScript dialog is open on this tab. Call handle_dialog first.');
-    await fn();
-    await settle(page, 2500);
+    unfrozen(page);
+    // Requests already running are not this action's doing; settle() skips them.
+    const since = markAction(page);
+    // An action that opens alert/confirm/prompt only completes once the dialog
+    // is answered, so stop waiting for it the moment the dialog appears.
+    let onDialog;
+    const dialog = new Promise((resolve) => { onDialog = () => resolve(true); page.once?.('dialog', onDialog); });
+    const done = Promise.resolve().then(fn).then(() => false);
+    done.catch(() => {});
+    try { await Promise.race([done, dialog]); }
+    finally { page.off?.('dialog', onDialog); }
+    await settle(page, 2500, { since });
     return page;
   }
 
@@ -107,13 +146,16 @@ export function buildTools(mb, hooks = {}) {
     return loc;
   }
 
-  async function typeInto(page, r, text, { clear = true, submit = false } = {}) {
+  async function typeInto(page, r, text, { clear = true, submit = false, byKey = false } = {}) {
+    unfrozen(page);
     const loc = await iso(page).evaluate(locateRef, r);
     if (loc.error) throw new Error(loc.error);
+    markAction(page);
     await page.mouse.click(loc.x, loc.y);
     await iso(page).evaluate(focusRef, r, clear);
     if (clear) await page.keyboard.press('Backspace');
-    await page.keyboard.type(text, { delay: 8 });
+    await enterText(page.keyboard, text, { byKey });
+    markAction(page);
     if (submit) await act(page, () => page.keyboard.press('Enter'));
     return loc;
   }
@@ -125,14 +167,16 @@ export function buildTools(mb, hooks = {}) {
     return { text: tabs.map((x) => `${x.active ? '*' : ' '} ${x.id}  [${x.kind}${x.extension ? `: ${x.extension}` : ''}]  ${x.title || '(untitled)'}  ${x.url}`).join('\n') || 'No tabs' };
   });
 
-  def('new_tab', 'Open a new tab (optionally at a URL) and make it active.', { url: z.string().optional() }, async ({ url }) => {
-    const page = await mb.newTab(url);
+  const focus = z.boolean().optional().describe('Also raise the Marlin window over other apps. Leave unset unless a human has to look at it now.');
+
+  def('new_tab', 'Open a new tab (optionally at a URL) and make it active. The Marlin window stays behind other apps.', { url: z.string().optional(), focus }, async ({ url, focus: raise }) => {
+    const page = await mb.newTab(url, { focus: raise });
     return { text: url ? await snapshotText(page) : `Opened tab ${page.target()._targetId.slice(0, 8)}` };
   });
 
-  def('switch_tab', 'Make a tab active and bring it to the front.', { tab: z.string() }, async ({ tab: id }) => {
+  def('switch_tab', 'Make a tab active and show it in its window. The Marlin window stays behind other apps.', { tab: z.string(), focus }, async ({ tab: id, focus: raise }) => {
     const page = await mb.pageFor(id);
-    await page.bringToFront().catch(() => {});
+    if (raise) await mb.focus(page); else await mb.reveal(page);
     return { text: await snapshotText(page) };
   });
 
@@ -168,7 +212,8 @@ export function buildTools(mb, hooks = {}) {
     tab, fullPage: z.boolean().optional(), annotate: z.boolean().optional(),
   }, async ({ tab: id, fullPage, annotate }) => {
     const page = await mb.pageFor(id);
-    if (!page.url().startsWith('chrome-extension://')) await page.bringToFront().catch(() => {});
+    // Chromium renders a frame for the capture even when the tab is not in front.
+    if (!page.url().startsWith('chrome-extension://')) await mb.reveal(page);
     if (annotate) { await iso(page).evaluate(snapshotInPage, { textChars: 0 }); await iso(page).evaluate(annotateRefs, true); }
     const data = await withTimeout(page.screenshot({ type: 'png', fullPage: !!fullPage, encoding: 'base64', captureBeyondViewport: !!fullPage }), 20_000, 'screenshot');
     if (annotate) await iso(page).evaluate(annotateRefs, false).catch(() => {});
@@ -181,6 +226,7 @@ export function buildTools(mb, hooks = {}) {
     tab, maxChars: z.number().int().optional(),
   }, async ({ tab: id, maxChars = 8000 }) => {
     const page = await mb.pageFor(id);
+    unfrozen(page);
     const text = await iso(page).evaluate(() => document.body?.innerText || '');
     return { text: text.replace(/\n{3,}/g, '\n\n').slice(0, maxChars) };
   });
@@ -246,20 +292,31 @@ export function buildTools(mb, hooks = {}) {
     direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional().describe('Pixels, default 600'), ref: ref.optional(), tab,
   }, async ({ direction = 'down', amount = 600, ref: r, tab: id }) => {
     const page = await pageForRef(id, r);
+    unfrozen(page);
     if (r) { const loc = await iso(page).evaluate(locateRef, r); if (loc.error) throw new Error(loc.error); }
     else {
       const dx = direction === 'left' ? -amount : direction === 'right' ? amount : 0;
       const dy = direction === 'up' ? -amount : direction === 'down' ? amount : 0;
-      const vp = await iso(page).evaluate(() => [innerWidth / 2, innerHeight / 2]);
+      // Resolves when the scroll (of the page or a nested scroller) ends, or after 400 ms if nothing moved.
+      const vp = await iso(page).evaluate(() => {
+        window.__marlinScrolled = new Promise((resolve) => {
+          const done = () => { clearTimeout(timer); document.removeEventListener('scrollend', done, true); resolve(); };
+          const timer = setTimeout(done, 400);
+          document.addEventListener('scrollend', done, true);
+        });
+        return [innerWidth / 2, innerHeight / 2];
+      });
+      markAction(page);
       await page.mouse.move(vp[0], vp[1]);
       await page.mouse.wheel({ deltaX: dx, deltaY: dy });
-      await sleep(400);
+      await withTimeout(iso(page).evaluate(() => window.__marlinScrolled), 1500, 'scroll').catch(() => {});
     }
     return { text: await snapshotText(page) };
   });
 
   def('hover', 'Hover the mouse over an element.', { ref, tab }, async ({ ref: r, tab: id }) => {
     const page = await pageForRef(id, r);
+    unfrozen(page);
     const loc = await iso(page).evaluate(locateRef, r);
     if (loc.error) throw new Error(loc.error);
     await page.mouse.move(loc.x, loc.y);
@@ -269,9 +326,44 @@ export function buildTools(mb, hooks = {}) {
 
   def('select_option', 'Choose an option in a <select> by value or visible text.', { ref, value: z.string(), tab }, async ({ ref: r, value, tab: id }) => {
     const page = await pageForRef(id, r);
+    unfrozen(page);
     const res = await iso(page).evaluate(selectRef, r, value);
     if (res.error) throw new Error(res.error);
     return { text: `Selected "${res.selected}"\n\n${await snapshotText(page)}` };
+  });
+
+  def('upload_file', 'Attach local files to the page, for uploads such as a video in YouTube Studio, an image or a document. Pass ref of the file input, or of the button or drop zone that opens the file picker; with no ref the page\'s file input is used (it is usually hidden, so it has no ref). The native file picker never opens.', {
+    paths: z.array(z.string()).min(1).describe('Absolute paths of files on this computer. ~ is expanded.'),
+    ref: ref.optional(), tab,
+  }, async ({ paths: wanted, ref: r, tab: id }) => {
+    const files = wanted.map(localFile);
+    const page = await pageForRef(id, r);
+    unfrozen(page);
+    const inputFor = async () => (await iso(page).evaluateHandle(fileInputFor, r ?? null)).asElement();
+    let input = await inputFor();
+    let how = 'file input';
+    if (!input && r) {
+      // Not an input: click it and answer the file picker it asks for.
+      const chooser = page.waitForFileChooser({ timeout: 8000 }).catch(() => null);
+      try {
+        await clickRef(page, r);
+        const picked = await chooser;
+        if (picked) { await picked.accept(files); how = 'file picker'; }
+        // Some pages only create their input on that click.
+        else input = (await iso(page).evaluateHandle(fileInputFor, null)).asElement();
+      } finally {
+        // Leave the picker working for the human who clicks an upload button later.
+        await page._client?.().send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+      }
+      if (how !== 'file picker' && !input) throw new Error(`Clicking ${r} did not open a file picker and the page has no file input. Take a snapshot and pass the ref of the upload button.`);
+    }
+    if (how !== 'file picker') {
+      if (!input) throw new Error('No file input on this page. Open the upload dialog first, or pass the ref of the button that opens the file picker.');
+      if (files.length > 1 && !(await input.evaluate((el) => el.multiple))) throw new Error('This upload accepts one file at a time. Pass a single path.');
+      await input.uploadFile(...files);
+    }
+    await settle(page, 2500);
+    return { text: `Attached ${files.length} file${files.length > 1 ? 's' : ''} through the ${how}: ${files.map((f) => f.split(/[\\/]/).pop()).join(', ')}\n\n${await snapshotText(page).catch(() => '(page closed)')}` };
   });
 
   def('handle_dialog', 'Accept or dismiss an open alert/confirm/prompt dialog.', {
@@ -283,6 +375,8 @@ export function buildTools(mb, hooks = {}) {
     mb.dialogs.delete(page.target()._targetId);
     if (accept) await d.dialog.accept(text); else await d.dialog.dismiss();
     await settle(page, 1500);
+    // The click that opened the dialog may have timed out half done; release any button it left held.
+    await page.mouse.reset?.().catch(() => {});
     return { text: `${accept ? 'Accepted' : 'Dismissed'} ${d.type} "${d.message}"` };
   });
 
@@ -291,6 +385,7 @@ export function buildTools(mb, hooks = {}) {
   }, async ({ text, ms, timeoutMs = 15_000, tab: id }) => {
     const page = await mb.pageFor(id);
     if (text) {
+      unfrozen(page);
       const ok = await iso(page).waitForFunction((s) => document.body && document.body.innerText.toLowerCase().includes(s.toLowerCase()), { timeout: timeoutMs, polling: 300 }, text).then(() => true, () => false);
       if (!ok) return { text: `Timed out waiting for "${text}"` };
     } else await sleep(Math.min(ms ?? 1000, 60_000));
@@ -304,6 +399,7 @@ export function buildTools(mb, hooks = {}) {
     if (mb.config.signPolicy !== 'allow' && page.url().startsWith('chrome-extension://') && !page.url().startsWith(`chrome-extension://${mb.builtinId}/`)) {
       throw new Error('evaluate is disabled on extension pages unless signPolicy is "allow". Use snapshot, click and type instead.');
     }
+    unfrozen(page);
     const out = await withTimeout(page.evaluate(`(async () => { const r = await (${expression}); try { return JSON.stringify(r, null, 2); } catch { return String(r); } })()`), 30_000, 'evaluate');
     return { text: String(out ?? 'undefined').slice(0, 20_000) };
   });
@@ -373,7 +469,8 @@ export function buildTools(mb, hooks = {}) {
   }, async ({ ref: r, name, submit, tab: id }) => {
     const page = await pageForRef(id, r);
     const value = await revealSecret(name);
-    await typeInto(page, r, value, { clear: true, submit });
+    // Wallet fields expect real key presses, whatever the length.
+    await typeInto(page, r, value, { clear: true, submit, byKey: true });
     return { text: `Filled secret "${name}" into ${r}\n\n${await snapshotText(page).catch(() => '(page closed)')}` };
   });
 
@@ -435,6 +532,19 @@ function normKey(k) {
   return k.length === 1 ? k : k[0].toUpperCase() + k.slice(1);
 }
 
+/** Absolute path of an existing regular file, with ~ expanded. */
+export function localFile(input) {
+  const raw = String(input).trim();
+  const file = /^~(?:[\\/]|$)/.test(raw) ? join(homedir(), raw.slice(1).replace(/^[\\/]+/, '')) : raw;
+  if (!isAbsolute(file)) throw new Error(`Pass an absolute path, not "${raw}"`);
+  let stat;
+  try { stat = statSync(file); } catch { throw new Error(`No file at ${file}`); }
+  if (!stat.isFile()) throw new Error(`${file} is not a file`);
+  return file;
+}
+
 function withTimeout(promise, ms, what) {
-  return Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000}s (a dialog or a busy page can cause this)`)), ms))]);
+  let timer;
+  const expired = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000}s (a dialog or a busy page can cause this)`)), ms); });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
 }

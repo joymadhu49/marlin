@@ -4,10 +4,13 @@
 import puppeteer from 'puppeteer-core';
 import { EventEmitter } from 'node:events';
 import { readFileSync, existsSync, cpSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { isAbsolute, join, win32 } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { paths, chromiumPath, readJson, writeJson } from './paths.js';
 import { downloadFromStore, installFromPath, parseExtensionRef, idFromPublicKey } from './crx.js';
+import { sleep, settle, watch } from './settle.js';
+
+export { sleep, settle };
 
 const short = (targetId) => targetId.slice(0, 8);
 
@@ -20,6 +23,45 @@ const LOW_MEMORY_FLAGS = [
   '--disable-breakpad',
   '--metrics-recording-only',
 ];
+
+// Chromium reads these from the environment. Only the API key is faked, which
+// silences the "Google API keys are missing" bar. Never fake the OAuth client
+// ID or secret: a configured client turns on Chromium's Google account
+// consistency (DICE), whose token exchange cannot succeed without real
+// credentials, so it signs the user out of every Google site (at the next
+// start, or 12 hours after signing in).
+export function chromiumEnv(env = process.env) {
+  const out = { ...env, GOOGLE_API_KEY: 'no' };
+  delete out.GOOGLE_DEFAULT_CLIENT_ID;
+  delete out.GOOGLE_DEFAULT_CLIENT_SECRET;
+  return out;
+}
+
+/** Chromium command line for a Marlin config. `background` starts without taking the screen. */
+export function chromiumArgs(config, { profile = paths.profile, background = false } = {}) {
+  const headless = config.headless;
+  return [
+    '--remote-debugging-pipe',
+    `--remote-debugging-port=${config.cdpPort}`,
+    '--remote-debugging-address=127.0.0.1',
+    '--remote-allow-origins=http://127.0.0.1',
+    `--user-data-dir=${profile}`,
+    '--enable-unsafe-extension-debugging',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--hide-crash-restore-bubble',
+    '--disable-blink-features=AutomationControlled',
+    // Browser sign-in needs Google's own OAuth client; keep it (and DICE) off.
+    '--allow-browser-signin=false',
+    // Agents work while the window sits behind other apps; keep its tab rendering.
+    '--disable-backgrounding-occluded-windows',
+    '--window-size=1440,900',
+    ...(config.lowMemory ? LOW_MEMORY_FLAGS : []),
+    ...(config.chromiumFlags || []),
+    // A background start opens its first window later, inactive (see start()).
+    ...(headless ? ['--headless=new'] : background ? ['--no-startup-window'] : ['about:blank']),
+  ];
+}
 
 // Real tabs, windows and extension popups. Excludes iframes, offscreen documents,
 // browser UI and workers, which puppeteer lumps together as "other".
@@ -37,6 +79,7 @@ export class MarlinBrowser extends EventEmitter {
     this.builtinId = null;
     this.touched = new Map(); // targetId -> last time it opened or changed route
     this.lastUrl = new Map();
+    this.helper = null; // hidden page of the built-in extension, for chrome.* calls
   }
 
   // ---------- lifecycle ----------
@@ -46,6 +89,8 @@ export class MarlinBrowser extends EventEmitter {
     this.#pinToolbarIcon();
     if (this.config.lowMemory) this.#tunePrefs();
     const headless = this.config.headless;
+    // An agent started Marlin: open the window behind whatever the human is doing.
+    const background = !headless && !!this.config.background;
     this.browser = await puppeteer.launch({
       executablePath: chromiumPath(),
       pipe: true,
@@ -54,26 +99,12 @@ export class MarlinBrowser extends EventEmitter {
       headless,
       protocolTimeout: 60_000,
       handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
-      // Silences Chromium's "Google API keys are missing" bar.
-      env: { ...process.env, GOOGLE_API_KEY: 'no', GOOGLE_DEFAULT_CLIENT_ID: 'no', GOOGLE_DEFAULT_CLIENT_SECRET: 'no' },
-      args: [
-        '--remote-debugging-pipe',
-        `--remote-debugging-port=${this.config.cdpPort}`,
-        '--remote-debugging-address=127.0.0.1',
-        '--remote-allow-origins=http://127.0.0.1',
-        `--user-data-dir=${paths.profile}`,
-        '--enable-unsafe-extension-debugging',
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--hide-crash-restore-bubble',
-        '--disable-blink-features=AutomationControlled',
-        '--window-size=1440,900',
-        ...(this.config.lowMemory ? LOW_MEMORY_FLAGS : []),
-        ...(this.config.chromiumFlags || []),
-        ...(headless ? ['--headless=new'] : ['about:blank']),
-      ],
+      waitForInitialPage: !background,
+      env: chromiumEnv(),
+      args: chromiumArgs(this.config, { background }),
     });
     this.cdp = this.browser._connection;
+    if (background) await this.#openInactiveWindow();
     this.builtinId = (await this.cdp.send('Extensions.loadUnpacked', { path: builtinDir })).id;
     for (const ext of this.registry()) {
       if (!existsSync(ext.dir)) continue;
@@ -102,6 +133,17 @@ export class MarlinBrowser extends EventEmitter {
 
   async stop() {
     try { await this.browser?.close(); } catch {}
+  }
+
+  /** First window of a background start: shown, but not raised over other apps. */
+  async #openInactiveWindow() {
+    try {
+      const { targetId } = await this.cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true });
+      await this.browser.waitForTarget((t) => t._targetId === targetId, { timeout: 10_000 });
+    } catch {
+      // Older Chromium: fall back to a normal window.
+      await this.browser.newPage();
+    }
   }
 
   /** Copy the built-in agent extension to a writable spot and give it its connection config. */
@@ -221,6 +263,7 @@ export class MarlinBrowser extends EventEmitter {
   #watchPage(page) {
     if (page.__marlin) return;
     page.__marlin = true;
+    watch(page); // request tracking for settle() starts with the page
     page.on('dialog', (dialog) => {
       const tid = page.target()._targetId;
       this.dialogs.set(tid, { type: dialog.type(), message: dialog.message(), dialog });
@@ -283,21 +326,85 @@ export class MarlinBrowser extends EventEmitter {
 
   /** Memory Saver may have discarded or frozen a background tab; activate it so tools can run. */
   async #wake(page) {
+    // A page frozen by an open JavaScript dialog is not asleep; waiting would only stall handle_dialog.
+    if (this.dialogs.has(page.target()._targetId)) return;
     const alive = await Promise.race([
       page.mainFrame().isolatedRealm().evaluate(() => 1).then(() => true, () => false),
       sleep(1500).then(() => false),
     ]);
     if (alive) return;
-    await page.bringToFront().catch(() => {});
+    if (!(await this.reveal(page))) await page.bringToFront().catch(() => {});
     await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
   }
 
-  async newTab(url) {
-    const page = await this.browser.newPage();
+  /** Opens a tab without raising the window over other apps, unless focus is asked for. */
+  async newTab(url, { focus = false } = {}) {
+    // Headless has no window to raise, and a background tab there would stay hidden.
+    const quiet = !focus && !this.config.headless;
+    const page = await this.browser.newPage(quiet ? { background: true } : undefined);
     this.#watchPage(page);
     this.activeId = page.target()._targetId;
+    if (quiet) await this.reveal(page);
     if (url) await this.goto(page, url);
     return page;
+  }
+
+  /**
+   * Selects a tab inside its window without raising that window: the page
+   * keeps rendering and a watching human sees it, but whatever app they are
+   * using stays in front. Returns false when the tab could not be selected.
+   */
+  async reveal(page) {
+    if (this.config.headless) { await page.bringToFront().catch(() => {}); return true; }
+    const targetId = page.target()._targetId;
+    try {
+      return await this.#withHelper((helper) => helper.evaluate(async (id) => {
+        const hit = (await chrome.debugger.getTargets()).find((t) => t.id === id && t.tabId != null);
+        if (!hit) return false;
+        await chrome.tabs.update(hit.tabId, { active: true });
+        return true;
+      }, targetId));
+    } catch { return false; }
+  }
+
+  /** Raises the tab's window over other apps. Only for moments a human must look. */
+  async focus(page) {
+    await page.bringToFront().catch(() => {});
+  }
+
+  /**
+   * Runs fn with a page of the built-in extension, which has the chrome.* APIs.
+   * The page is a hidden target: not in the tab strip, alive for the session.
+   */
+  async #withHelper(fn) {
+    const url = `chrome-extension://${this.builtinId}/blank.html`;
+    const ready = (page) => page.waitForFunction(() => !!(globalThis.chrome && chrome.management && chrome.tabs), { timeout: 5000 });
+    if (this.helper && !this.helper.isClosed()) {
+      try { return await fn(this.helper); }
+      catch (e) { if (!/detached|closed|destroyed|Target|Session/i.test(e.message)) throw e; }
+    }
+    this.helper = null;
+    let page = null;
+    try {
+      const { targetId } = await this.cdp.send('Target.createTarget', { url, hidden: true, background: true });
+      const t = await this.browser.waitForTarget((x) => x._targetId === targetId, { timeout: 5000 });
+      page = (await t.page().catch(() => null)) || (await t.asPage());
+      await ready(page);
+      this.helper = page;
+    } catch {
+      this.helper = null;
+    }
+    if (this.helper) return fn(this.helper);
+    // No hidden targets (older Chromium): borrow a background tab for one call.
+    const { targetId } = await this.cdp.send('Target.createTarget', { url, background: true });
+    try {
+      const t = await this.browser.waitForTarget((x) => x._targetId === targetId, { timeout: 5000 });
+      page = await t.page();
+      await ready(page);
+      return await fn(page);
+    } finally {
+      await this.cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+    }
   }
 
   async goto(page, url) {
@@ -348,8 +455,8 @@ export class MarlinBrowser extends EventEmitter {
 
   async installExtension(source) {
     const prodversion = (await this.browser.version()).split('/')[1];
-    const local = isAbsolute(source) || win32.isAbsolute(source) || source.startsWith('~') || !parseExtensionRef(source);
-    const expanded = /^~(?:[\\/]|$)/.test(source) ? join(homedir(), source.slice(1).replace(/^[\\/]+/, '')) : source;
+    const local = isAbsolute(source) || source.startsWith('~') || !parseExtensionRef(source);
+    const expanded = /^~(?:\/|$)/.test(source) ? join(homedir(), source.slice(1).replace(/^\/+/, '')) : source;
     const result = local
       ? await installFromPath(expanded, paths.extensions)
       : await downloadFromStore(source, paths.extensions, prodversion);
@@ -375,17 +482,8 @@ export class MarlinBrowser extends EventEmitter {
 
   /** Turns an extension on or off through the built in agent extension (chrome.management). */
   async setExtensionEnabled(id, enabled) {
-    // The MV3 worker sleeps when idle, so use a hidden background page of the agent extension.
-    const url = `chrome-extension://${this.builtinId}/blank.html`;
-    const { targetId } = await this.cdp.send('Target.createTarget', { url, background: true });
-    try {
-      const t = await this.browser.waitForTarget((x) => x._targetId === targetId, { timeout: 5000 });
-      const page = await t.page();
-      await page.waitForFunction(() => !!(globalThis.chrome && chrome.management), { timeout: 5000 });
-      await page.evaluate((id, on) => chrome.management.setEnabled(id, on), id, enabled);
-    } finally {
-      await this.cdp.send('Target.closeTarget', { targetId }).catch(() => {});
-    }
+    // The MV3 worker sleeps when idle, so use a hidden page of the agent extension.
+    await this.#withHelper((page) => page.evaluate((id, on) => chrome.management.setEnabled(id, on), id, enabled));
     this.#saveRegistry(this.registry().map((e) => (e.id === id ? { ...e, enabled } : e)));
   }
 
@@ -496,7 +594,7 @@ export class MarlinBrowser extends EventEmitter {
     const best = () => {
       let pick = null, at = -1;
       for (const t of this.browser.targets()) {
-        if (!isVisible(t)) continue;
+        if (!isVisible(t) || t._targetId === this.helper?.target()._targetId) continue;
         const ext = this.extensionForUrl(t.url());
         if (wanted ? ext?.id !== wanted.id : !re.test(t.url()) && !(ext && re.test(ext.name))) continue;
         const ts = this.touched.get(t._targetId) ?? 0;
@@ -539,12 +637,3 @@ function guessHome(dir, manifest) {
   return manifest.options_page || manifest.options_ui?.page || null;
 }
 
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** Wait briefly for network and DOM to calm down without hard failing. */
-export async function settle(page, ms = 4000) {
-  await Promise.race([
-    page.waitForNetworkIdle({ idleTime: 400, timeout: ms }).catch(() => {}),
-    sleep(ms),
-  ]);
-}

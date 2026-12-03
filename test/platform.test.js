@@ -2,20 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dataHome, chromiumTarget } from '../src/platform.js';
 
-test('Windows data uses LocalAppData, including paths with spaces', () => {
-  assert.equal(dataHome('win32', { LOCALAPPDATA: 'C:\\Users\\Jane Doe\\AppData\\Local' }), 'C:\\Users\\Jane Doe\\AppData\\Local\\Marlin');
-  assert.equal(dataHome('win32', {}, 'C:\\Users\\Jane'), 'C:\\Users\\Jane\\AppData\\Local\\Marlin');
-  assert.equal(dataHome('win32', { MARLIN_HOME: 'D:\\Marlin test' }), 'D:\\Marlin test');
-});
-test('existing macOS data path is preserved', () => {
+test('macOS data lives in Application Support', () => {
   assert.match(dataHome('darwin', {}, '/Users/test'), /Library[\\/]Application Support[\\/]Marlin$/);
 });
-test('Chromium layout follows the requested OS and architecture', () => {
-  assert.deepEqual(chromiumTarget('win32', 'x64').executable, ['chrome-win', 'chrome.exe']);
+test('MARLIN_HOME overrides the data directory, including paths with spaces', () => {
+  assert.equal(dataHome('darwin', { MARLIN_HOME: '/Volumes/Data/Marlin test' }, '/Users/test'), '/Volumes/Data/Marlin test');
+});
+test('Chromium downloads cover both Mac architectures and nothing else', () => {
   assert.equal(chromiumTarget('darwin', 'arm64').bucket, 'Mac_Arm');
   assert.equal(chromiumTarget('darwin', 'x64').bucket, 'Mac');
-  assert.equal(chromiumTarget('win32', 'arm64').bucket, 'Win_Arm64');
-  assert.equal(chromiumTarget('win32', 'ia32').bucket, 'Win');
-  assert.throws(() => chromiumTarget('win32', 'arm'), /not supported/);
+  assert.deepEqual(chromiumTarget('darwin', 'arm64').executable, ['chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium']);
   assert.throws(() => chromiumTarget('linux', 'x64'), /MARLIN_CHROMIUM/);
+  assert.throws(() => chromiumTarget('win32', 'x64'), /not supported/);
 });

@@ -16,9 +16,11 @@ import { Agent, listModels, openRouterKey } from './agent.js';
 import { runUpdater, canUpdate } from './updates.js';
 import { listSecrets, setSecret, removeSecret, warmSecrets } from './vault.js';
 
-export async function startDaemon({ headless } = {}) {
+export async function startDaemon({ headless, background } = {}) {
   const config = loadConfig();
   if (headless != null) config.headless = headless;
+  // Set when an agent, not a person, started Marlin: the window opens behind other apps.
+  if (background != null) config.background = background;
   const token = readJson(paths.state, {}).token || randomBytes(24).toString('hex');
   writeJson(paths.state, { port: config.port, cdpPort: config.cdpPort, token, pid: process.pid, startedAt: new Date().toISOString() }, true);
 
@@ -51,13 +53,7 @@ export async function startDaemon({ headless } = {}) {
   mb.on('event', (text) => broadcast({ type: 'browser_event', text }));
 
   // Updates live in the browser UI: a quiet check after the human opens Marlin.
-  // A detached Windows installer can fail after this daemon exits. Surface its
-  // result after restart instead of losing it with the old WebSocket connection.
-  const previousUpdate = process.platform === 'win32'
-    ? readJson(join(paths.home, 'update-result.json'), null) : null;
-  let update = previousUpdate?.event === 'error'
-    ? { event: 'error', message: String(previousUpdate.message || 'The previous update failed. See update.log in the Marlin data directory.') }
-    : { event: 'idle' };
+  let update = { event: 'idle' };
   let updateBusy = false;
   const onUpdate = (e) => { update = { ...update, ...e }; broadcast({ type: 'update_status', ...update }); };
   async function checkUpdate() {
@@ -74,12 +70,11 @@ export async function startDaemon({ headless } = {}) {
     updateBusy = true;
     update = { ...update, event: 'downloading', percent: 0 };
     broadcast({ type: 'update_status', ...update });
-    try {
-      await runUpdater('install', onUpdate, { shutdown, browserPid: mb.browser?.process?.()?.pid });
-    } catch (error) { onUpdate({ event: 'error', message: error.message }); }
+    try { await runUpdater('install', onUpdate); }
+    catch (error) { onUpdate({ event: 'error', message: error.message }); }
     finally { updateBusy = false; }
   }
-  if (!config.headless && canUpdate() && update.event !== 'error') setTimeout(checkUpdate, 8000);
+  if (!config.headless && canUpdate()) setTimeout(checkUpdate, 8000);
 
   const server = http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };

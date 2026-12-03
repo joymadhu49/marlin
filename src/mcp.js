@@ -20,7 +20,7 @@ export async function startMcp({ headless } = {}) {
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     try {
-      await ensureDaemon({ headless });
+      await ensureDaemon({ headless, background: true });
       const out = await runTool(req.params.name, req.params.arguments || {});
       const content = [{ type: 'text', text: out.text }];
       if (out.image) content.push({ type: 'image', data: out.image.data, mimeType: out.image.mimeType });
